@@ -24,8 +24,6 @@ interface ReportSidebarProps {
   onToggleRepaired: (id: string) => void;
   onOpenReportForm: () => void;
   onOpenPhoto: (src: string, alt: string) => void;
-  onResetExamples: () => void;
-  onClearAll: () => void;
 }
 
 const FILTER_OPTIONS: { value: FilterSeverity; label: string }[] = [
@@ -53,8 +51,6 @@ export function ReportSidebar({
   onToggleRepaired,
   onOpenReportForm,
   onOpenPhoto,
-  onResetExamples,
-  onClearAll,
 }: ReportSidebarProps) {
   const counts = allReports.reduce(
     (acc, item) => {
@@ -171,7 +167,7 @@ export function ReportSidebar({
             <MapPin className="mb-3 h-7 w-7 text-slate-300" aria-hidden="true" />
             <h3 className="text-sm font-semibold text-slate-900">Aún no hay baches reportados</h3>
             <p className="mt-1 max-w-[260px] text-xs leading-relaxed text-slate-500">
-              Agrega el primer reporte de prueba o carga los ejemplos de Ensenada desde la parte inferior.
+              Reporta el primer bache para ubicarlo en el mapa de Ensenada.
             </p>
             <button
               type="button"
@@ -248,10 +244,11 @@ export function ReportSidebar({
                           type="button"
                           onClick={() => onConfirm(report.id)}
                           disabled={isRepaired}
-                          className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap disabled:opacity-45 cursor-pointer ${
+                          aria-disabled={isRepaired || isConfirmed}
+                          className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
                             isConfirmed
-                              ? 'border-[#0B4F6C] bg-sky-50 text-[#0B4F6C]'
-                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                              ? 'border-sky-200 bg-sky-50 text-[#0B4F6C] hover:bg-sky-100/80'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 disabled:opacity-45'
                           }`}
                         >
                           <ThumbsUp className="h-3 w-3" aria-hidden="true" />
@@ -290,27 +287,8 @@ export function ReportSidebar({
         )}
       </div>
 
-      {/* Pie discreto para modo prueba local */}
       <footer className="flex items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-4 py-2.5 text-[11px] text-slate-500">
-        <span className="truncate">Guardado local · Prueba privada</span>
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onResetExamples}
-            className="font-medium text-slate-600 underline-offset-2 hover:text-[#0B4F6C] hover:underline whitespace-nowrap cursor-pointer"
-          >
-            Ejemplos
-          </button>
-          <span aria-hidden="true">·</span>
-          <button
-            type="button"
-            onClick={onClearAll}
-            disabled={allReports.length === 0}
-            className="font-medium text-slate-600 underline-offset-2 hover:text-red-700 hover:underline disabled:opacity-40 whitespace-nowrap cursor-pointer"
-          >
-            Vaciar
-          </button>
-        </div>
+        <span className="truncate">Guardado en este dispositivo</span>
       </footer>
     </section>
   );

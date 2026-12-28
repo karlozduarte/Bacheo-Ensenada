@@ -1,13 +1,14 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { X, LocateFixed, MapPin, Camera, Trash2, Upload, AlertCircle } from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { X, LocateFixed, MapPin, Camera, Trash2, Upload, AlertCircle, Loader2 } from 'lucide-react';
 import { ENSENADA_COLONIAS, STATE_META, type Severity } from '../types/bache';
 import { compressImageFile, formatCoords } from '../utils/storage';
+import { reverseGeocodeEnsenada } from '../utils/geocode';
 
 interface ReportDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   draftCoords: { lat: number; lng: number } | null;
-  draftSeverity: Severity;
+  draftSeverity: Severity | null;
   onDraftSeverityChange: (severity: Severity) => void;
   onRequestGps: () => void;
   isLocating: boolean;
@@ -48,8 +49,71 @@ export function ReportDrawer({
   const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
   const [isProcessingPhoto, setIsProcessingPhoto] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [severityError, setSeverityError] = useState(false);
+  const [isGeocoding, setIsGeocoding] = useState(false);
+  const [geocodeStatus, setGeocodeStatus] = useState<'idle' | 'found' | 'not_found' | 'error'>('idle');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const streetSectionRef = useRef<HTMLElement | null>(null);
+  const severitySectionRef = useRef<HTMLElement | null>(null);
+  const calleAutoFilledRef = useRef(false);
+  const lastGeocodedCoordsRef = useRef<string | null>(null);
+
+  const draftLat = draftCoords?.lat ?? null;
+  const draftLng = draftCoords?.lng ?? null;
+
+  useEffect(() => {
+    if (!isOpen || draftLat === null || draftLng === null) {
+      setIsGeocoding(false);
+      return;
+    }
+
+    const coordKey = `${draftLat.toFixed(5)},${draftLng.toFixed(5)}`;
+    if (lastGeocodedCoordsRef.current === coordKey) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const timerId = window.setTimeout(async () => {
+      setIsGeocoding(true);
+      setGeocodeStatus('idle');
+      try {
+        const result = await reverseGeocodeEnsenada(draftLat, draftLng, controller.signal);
+        if (controller.signal.aborted) return;
+        lastGeocodedCoordsRef.current = coordKey;
+
+        if (result?.colonia) {
+          setColonia(result.colonia);
+          setGeocodeStatus('found');
+        } else {
+          setGeocodeStatus('not_found');
+        }
+
+        if (result?.calle) {
+          setCalle((prev) => {
+            if (!prev.trim() || calleAutoFilledRef.current) {
+              calleAutoFilledRef.current = true;
+              return result.calle;
+            }
+            return prev;
+          });
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setGeocodeStatus('error');
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsGeocoding(false);
+        }
+      }
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timerId);
+      controller.abort();
+    };
+  }, [isOpen, draftLat, draftLng]);
 
   if (!isOpen) return null;
 
@@ -76,11 +140,16 @@ export function ReportDrawer({
     setComment('');
     setPhotoDataUrl(null);
     setFormError(null);
+    setSeverityError(false);
+    setGeocodeStatus('idle');
+    calleAutoFilledRef.current = false;
+    lastGeocodedCoordsRef.current = null;
   };
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     setFormError(null);
+    setSeverityError(false);
 
     if (!draftCoords) {
       setFormError('Selecciona una ubicación con GPS o haciendo clic en el mapa.');
@@ -91,6 +160,14 @@ export function ReportDrawer({
     const cleanColonia = colonia.trim();
     if (!cleanCalle && !cleanColonia) {
       setFormError('Escribe al menos la calle o la colonia del bache.');
+      streetSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+
+    if (!draftSeverity) {
+      setSeverityError(true);
+      setFormError('Califica la gravedad del bache (Leve, Moderado o Peligroso) antes de guardar.');
+      severitySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
 
@@ -109,6 +186,7 @@ export function ReportDrawer({
 
   const handleClose = () => {
     setFormError(null);
+    setSeverityError(false);
     onClose();
   };
 
@@ -143,8 +221,9 @@ export function ReportDrawer({
         </div>
       </div>
 
-      {/* Cuerpo */}
-      <form onSubmit={handleSubmit} className="custom-scrollbar flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
+      {/* Cuerpo con pie fijo para que Guardar reporte siempre sea visible */}
+      <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="custom-scrollbar flex flex-1 flex-col gap-5 overflow-y-auto px-4 py-4 md:px-5">
         {/* a) Ubicación */}
         <section className="space-y-2.5">
           <div className="flex items-baseline justify-between">
@@ -198,7 +277,7 @@ export function ReportDrawer({
         </section>
 
         {/* b) Calle y colonia */}
-        <section className="space-y-3 border-t border-slate-100 pt-4">
+        <section ref={streetSectionRef} className="space-y-3 border-t border-slate-100 pt-4">
           <div className="space-y-1.5">
             <label htmlFor="report-calle" className="block text-xs font-semibold text-slate-800">
               2. Calle o referencia
@@ -207,7 +286,10 @@ export function ReportDrawer({
               id="report-calle"
               type="text"
               value={calle}
-              onChange={(e) => setCalle(e.target.value)}
+              onChange={(e) => {
+                calleAutoFilledRef.current = false;
+                setCalle(e.target.value);
+              }}
               placeholder="Ej. Av. Reforma y calle 10"
               maxLength={120}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0B4F6C] focus:outline-none focus:ring-2 focus:ring-[#0B4F6C]/15"
@@ -215,15 +297,32 @@ export function ReportDrawer({
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="report-colonia" className="block text-xs font-semibold text-slate-800">
-              Colonia
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="report-colonia" className="block text-xs font-semibold text-slate-800">
+                Colonia
+              </label>
+              {isGeocoding ? (
+                <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 whitespace-nowrap">
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  Identificando...
+                </span>
+              ) : geocodeStatus === 'found' ? (
+                <span className="text-[11px] text-emerald-700 whitespace-nowrap">Detectada del mapa</span>
+              ) : geocodeStatus === 'not_found' ? (
+                <span className="text-[11px] text-slate-400 whitespace-nowrap">Escríbela manualmente</span>
+              ) : geocodeStatus === 'error' ? (
+                <span className="text-[11px] text-amber-700 whitespace-nowrap">Sin conexión · escríbela</span>
+              ) : null}
+            </div>
             <input
               id="report-colonia"
               type="text"
               list="ensenada-colonias-list"
               value={colonia}
-              onChange={(e) => setColonia(e.target.value)}
+              onChange={(e) => {
+                setGeocodeStatus('idle');
+                setColonia(e.target.value);
+              }}
               placeholder="Ej. Zona Centro, Valle Dorado, El Sauzal"
               maxLength={80}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0B4F6C] focus:outline-none focus:ring-2 focus:ring-[#0B4F6C]/15"
@@ -237,9 +336,16 @@ export function ReportDrawer({
         </section>
 
         {/* c) Gravedad */}
-        <section className="space-y-2 border-t border-slate-100 pt-4">
-          <span className="block text-xs font-semibold text-slate-800">3. Gravedad del bache</span>
-          <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Gravedad del bache">
+        <section
+          ref={severitySectionRef}
+          className={`space-y-2 border-t border-slate-100 pt-4 transition-colors ${
+            severityError ? 'rounded-lg bg-red-50/70 p-3 ring-1 ring-red-300' : ''
+          }`}
+        >
+          <span className="block text-xs font-semibold text-slate-800">
+            3. Gravedad del bache <span className="text-red-600">*</span>
+          </span>
+          <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Gravedad del bache" aria-required="true">
             {(['leve', 'moderado', 'peligroso'] as Severity[]).map((sev) => {
               const meta = STATE_META[sev];
               const isActive = draftSeverity === sev;
@@ -249,7 +355,13 @@ export function ReportDrawer({
                   type="button"
                   role="radio"
                   aria-checked={isActive}
-                  onClick={() => onDraftSeverityChange(sev)}
+                  onClick={() => {
+                    onDraftSeverityChange(sev);
+                    setSeverityError(false);
+                    setFormError((prev) =>
+                      prev && prev.includes('gravedad') ? null : prev
+                    );
+                  }}
                   className={`flex flex-col items-start gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
                     isActive
                       ? `${meta.softBgClass} ${meta.borderClass} ring-1 ring-slate-900/10`
@@ -264,7 +376,13 @@ export function ReportDrawer({
               );
             })}
           </div>
-          <p className="text-[11px] text-slate-500">{STATE_META[draftSeverity].description}</p>
+          <p className={`text-[11px] ${severityError ? 'font-medium text-red-700' : 'text-slate-500'}`}>
+            {severityError
+              ? 'Califica la gravedad del bache antes de guardar el reporte.'
+              : draftSeverity
+                ? STATE_META[draftSeverity].description
+                : 'Selecciona Leve, Moderado o Peligroso antes de guardar.'}
+          </p>
         </section>
 
         {/* d) Fotografía */}
@@ -346,32 +464,35 @@ export function ReportDrawer({
           />
         </section>
 
-        {formError && (
-          <p
-            role="alert"
-            className="flex items-start gap-1.5 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800"
-          >
-            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" aria-hidden="true" />
-            <span>{formError}</span>
-          </p>
-        )}
+        </div>
 
-        {/* Acciones */}
-        <div className="mt-auto flex items-center gap-2 border-t border-slate-200 pt-4 pb-2">
-          <button
-            type="button"
-            onClick={handleClose}
-            className="min-h-[42px] flex-1 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 cursor-pointer"
-          >
-            Cancelar
-          </button>
-          <button
-            type="submit"
-            disabled={isProcessingPhoto}
-            className="min-h-[42px] flex-[1.6] rounded-lg bg-[#0B4F6C] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#083A50] disabled:opacity-60 cursor-pointer"
-          >
-            Guardar reporte
-          </button>
+        {/* Acciones fijas abajo */}
+        <div className="shrink-0 border-t border-slate-200 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_12px_rgba(15,23,42,0.06)] md:px-5 md:py-3.5">
+          {formError && (
+            <p
+              role="alert"
+              className="mb-2.5 flex items-start gap-1.5 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800"
+            >
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" aria-hidden="true" />
+              <span>{formError}</span>
+            </p>
+          )}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleClose}
+              className="min-h-[42px] flex-1 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={isProcessingPhoto}
+              className="min-h-[42px] flex-[1.6] rounded-lg bg-[#0B4F6C] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#083A50] disabled:opacity-60 cursor-pointer"
+            >
+              Guardar reporte
+            </button>
+          </div>
         </div>
       </form>
     </aside>

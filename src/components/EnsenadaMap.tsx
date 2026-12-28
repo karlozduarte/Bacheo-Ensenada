@@ -144,7 +144,10 @@ export function EnsenadaMap({
     });
 
     const resizeObserver = new ResizeObserver(() => {
-      map.invalidateSize();
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (rect && rect.width > 0 && rect.height > 0) {
+        map.invalidateSize({ animate: false });
+      }
     });
     resizeObserver.observe(containerRef.current);
 
@@ -298,17 +301,33 @@ export function EnsenadaMap({
     }
   }, [isPickingLocation, draftCoords, draftAccuracy, userLocation]);
 
-  // Responder a solicitudes explícitas de centrado / vuelo
+  // Responder a solicitudes explícitas de centrado / vuelo (seguro cuando el mapa está oculto en móvil)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !focusRequest) return;
-    map.flyTo([focusRequest.lat, focusRequest.lng], focusRequest.zoom ?? Math.max(map.getZoom(), 15), {
+    const targetZoom = focusRequest.zoom ?? Math.max(map.getZoom(), 15);
+    const rect = map.getContainer().getBoundingClientRect();
+    const size = map.getSize();
+    if (rect.width <= 0 || rect.height <= 0 || size.x <= 0 || size.y <= 0) {
+      map.setView([focusRequest.lat, focusRequest.lng], targetZoom, { animate: false });
+      return;
+    }
+    map.invalidateSize({ animate: false });
+    map.flyTo([focusRequest.lat, focusRequest.lng], targetZoom, {
       duration: 0.45,
     });
   }, [focusRequest]);
 
   const handleRecenterEnsenada = () => {
-    mapRef.current?.flyTo(ENSENADA_CENTER, ENSENADA_DEFAULT_ZOOM, { duration: 0.45 });
+    const map = mapRef.current;
+    if (!map) return;
+    const rect = map.getContainer().getBoundingClientRect();
+    const size = map.getSize();
+    if (rect.width <= 0 || rect.height <= 0 || size.x <= 0 || size.y <= 0) {
+      map.setView(ENSENADA_CENTER, ENSENADA_DEFAULT_ZOOM, { animate: false });
+      return;
+    }
+    map.flyTo(ENSENADA_CENTER, ENSENADA_DEFAULT_ZOOM, { duration: 0.45 });
   };
 
   return (
@@ -353,7 +372,7 @@ export function EnsenadaMap({
 
       {/* Leyenda discreta en la esquina inferior izquierda (oculta en móvil durante modo selección) */}
       <div
-        className={`pointer-events-auto absolute bottom-6 left-3 z-[400] rounded-lg border border-slate-200/90 bg-white/95 px-3 py-2 shadow-sm backdrop-blur-sm ${
+        className={`pointer-events-auto absolute bottom-3 left-2.5 z-[400] rounded-lg border border-slate-200/90 bg-white/95 px-2.5 py-1.5 shadow-sm backdrop-blur-sm md:bottom-6 md:left-3 md:px-3 md:py-2 ${
           isPickingLocation ? 'hidden md:block' : 'block'
         }`}
       >

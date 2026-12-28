@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, X, Map as MapIcon, List } from 'lucide-react';
+import { Plus, X, Map as MapIcon, List, LogOut, CheckCircle2 } from 'lucide-react';
 import {
   ENSENADA_CENTER,
   ENSENADA_DEFAULT_ZOOM,
+  STATE_META,
   getReportVisualKey,
   type BacheReport,
   type FilterSeverity,
   type Severity,
 } from './types/bache';
 import {
-  buildExampleReports,
   generateReportId,
   loadConfirmedIds,
   loadReports,
@@ -73,7 +73,7 @@ export default function App() {
   const [isMapPickOverlay, setIsMapPickOverlay] = useState(false);
   const [isMapExpanded, setIsMapExpanded] = useState(false);
   const [draftCoords, setDraftCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [draftSeverity, setDraftSeverity] = useState<Severity>('moderado');
+  const [draftSeverity, setDraftSeverity] = useState<Severity | null>(null);
   const [isLocating, setIsLocating] = useState(false);
   const [gpsAccuracyMeters, setGpsAccuracyMeters] = useState<number | null>(null);
   const [userLocation, setUserLocation] = useState<{
@@ -88,9 +88,11 @@ export default function App() {
   // Lightbox de foto
   const [lightboxPhoto, setLightboxPhoto] = useState<{ src: string; alt: string } | null>(null);
 
-  // Notificación breve
+  // Notificación breve, estado post-envío y cierre
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const [lastSubmittedReport, setLastSubmittedReport] = useState<BacheReport | null>(null);
+  const [isExited, setIsExited] = useState(false);
 
   const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'neutral') => {
     if (toastTimerRef.current) {
@@ -193,6 +195,7 @@ export default function App() {
 
   const handleOpenReportForm = useCallback(() => {
     setSelectedReportId(null);
+    setLastSubmittedReport(null);
     setGpsError(null);
     setGpsAccuracyMeters(null);
     setIsMapPickOverlay(false);
@@ -398,15 +401,16 @@ export default function App() {
 
       setIsDrawerOpen(false);
       setIsMapPickOverlay(false);
-      setDraftCoords(null);
+      setIsMapExpanded(false);
+      setDraftCoords({ lat: newReport.lat, lng: newReport.lng });
       setGpsAccuracyMeters(null);
-      setDraftSeverity('moderado');
-      setSelectedReportId(newReport.id);
+      setDraftSeverity(null);
+      setSelectedReportId(null);
+      setLastSubmittedReport(newReport);
       setMobileView('mapa');
       flyToLocation(newReport.lat, newReport.lng, 16);
-      showToast('Reporte guardado y agregado al mapa.', 'success');
     },
-    [reports, confirmedIds, persistReports, flyToLocation, showToast]
+    [reports, confirmedIds, persistReports, flyToLocation]
   );
 
   const handleSelectReport = useCallback(
@@ -415,6 +419,7 @@ export default function App() {
       if (!target) return;
       setIsDrawerOpen(false);
       setIsMapPickOverlay(false);
+      setLastSubmittedReport(null);
       setSelectedReportId(id);
       setMobileView('mapa');
       flyToLocation(target.lat, target.lng, 15);
@@ -424,17 +429,19 @@ export default function App() {
 
   const handleConfirmReport = useCallback(
     (id: string) => {
-      const alreadyConfirmed = confirmedIds.includes(id);
-      const nextConfirmed = alreadyConfirmed
-        ? confirmedIds.filter((item) => item !== id)
-        : [...confirmedIds, id];
+      if (confirmedIds.includes(id)) {
+        showToast('Ya confirmaste este bache (1 confirmación por dispositivo).', 'neutral');
+        return;
+      }
 
+      let updatedCount = 0;
+      const nextConfirmed = [...confirmedIds, id];
       const nextReports = reports.map((item) => {
         if (item.id !== id) return item;
-        const delta = alreadyConfirmed ? -1 : 1;
+        updatedCount = item.confirmations + 1;
         return {
           ...item,
-          confirmations: Math.max(0, item.confirmations + delta),
+          confirmations: updatedCount,
         };
       });
 
@@ -443,8 +450,10 @@ export default function App() {
       saveConfirmedIds(nextConfirmed);
       persistReports(nextReports);
       showToast(
-        alreadyConfirmed ? 'Se retiró tu confirmación.' : 'Gracias por confirmar que el bache sigue ahí.',
-        alreadyConfirmed ? 'neutral' : 'success'
+        updatedCount > 0
+          ? `Confirmación guardada (${updatedCount} en total).`
+          : 'Gracias por confirmar que el bache sigue ahí.',
+        'success'
       );
     },
     [confirmedIds, reports, persistReports, showToast]
@@ -473,86 +482,106 @@ export default function App() {
     [reports, persistReports, showToast]
   );
 
-  const handleDeleteReport = useCallback(
-    (id: string) => {
-      const nextReports = reports.filter((item) => item.id !== id);
-      const nextConfirmed = confirmedIds.filter((item) => item !== id);
-      setReports(nextReports);
-      setConfirmedIds(nextConfirmed);
-      persistReports(nextReports);
-      saveConfirmedIds(nextConfirmed);
-      if (selectedReportId === id) {
-        setSelectedReportId(null);
-      }
-      showToast('Reporte eliminado.', 'neutral');
-    },
-    [reports, confirmedIds, selectedReportId, persistReports, showToast]
-  );
-
-  const handleResetExamples = useCallback(() => {
-    const examples = buildExampleReports();
-    setReports(examples);
-    setConfirmedIds([]);
-    persistReports(examples);
-    saveConfirmedIds([]);
-    setSelectedColonia('todas');
-    setSelectedSeverity('todos');
-    setSearchQuery('');
+  const handleExitApp = useCallback(() => {
+    clearGeoWatch();
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setIsLocating(false);
+    setIsDrawerOpen(false);
+    setIsMapPickOverlay(false);
+    setIsMapExpanded(false);
     setSelectedReportId(null);
-    flyToLocation(ENSENADA_CENTER[0], ENSENADA_CENTER[1], ENSENADA_DEFAULT_ZOOM);
-    showToast('Ejemplos de Ensenada restaurados.', 'success');
-  }, [persistReports, flyToLocation, showToast]);
-
-  const handleClearAll = useCallback(() => {
-    setReports([]);
-    setConfirmedIds([]);
-    persistReports([]);
-    saveConfirmedIds([]);
-    setSelectedReportId(null);
-    showToast('Lista vaciada para pruebas.', 'neutral');
-  }, [persistReports, showToast]);
+    setLastSubmittedReport(null);
+    setLightboxPhoto(null);
+    setToast(null);
+    setUserLocation(null);
+    setGpsAccuracyMeters(null);
+    setGpsError(null);
+    setIsExited(true);
+  }, [clearGeoWatch]);
 
   const isPickingLocation = isDrawerOpen || isMapPickOverlay;
 
+  if (isExited) {
+    return (
+      <div className="flex h-dvh w-full items-center justify-center bg-slate-50 px-5 text-slate-900">
+        <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm">
+          <div className="mx-auto mb-3.5 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-700">
+            <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h1 className="font-display text-xl font-bold tracking-tight text-slate-900">
+            Sesión finalizada
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-slate-600">
+            Se detuvieron el mapa y la ubicación GPS. Tus reportes permanecen guardados en este navegador.
+          </p>
+          <p className="mt-2 text-xs leading-relaxed text-slate-500">
+            Ya puedes cerrar esta pestaña o ventana con tranquilidad.
+          </p>
+          <button
+            type="button"
+            onClick={() => setIsExited(false)}
+            className="mt-5 inline-flex min-h-[42px] w-full items-center justify-center rounded-lg bg-[#0B4F6C] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#083A50] cursor-pointer"
+          >
+            Volver a abrir
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-slate-50 text-slate-900">
-      {/* Barra superior: exactamente 3 zonas */}
-      <header className="relative z-[1000] flex h-14 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 md:gap-8 md:px-5">
-        <a
-          href="#top"
-          onClick={(e) => {
-            e.preventDefault();
-            flyToLocation(ENSENADA_CENTER[0], ENSENADA_CENTER[1], ENSENADA_DEFAULT_ZOOM);
-            setSelectedReportId(null);
-            setMobileView('mapa');
-          }}
-          className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
-        >
-          Bacheo Ensenada
-        </a>
+      {/* Barra superior: dos filas compactas en móvil para mostrar etiquetas completas sin recorte en iPhone */}
+      <header className="relative z-[1000] flex shrink-0 flex-col border-b border-slate-200 bg-white md:h-14 md:flex-row md:items-center md:justify-between md:gap-8 md:px-5">
+        <div className="flex h-10 items-center justify-between px-3.5 md:h-auto md:px-0">
+          <a
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              flyToLocation(ENSENADA_CENTER[0], ENSENADA_CENTER[1], ENSENADA_DEFAULT_ZOOM);
+              setSelectedReportId(null);
+              setMobileView('mapa');
+            }}
+            className="font-display text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 md:text-lg"
+          >
+            Bacheo Ensenada
+          </a>
+
+          <button
+            type="button"
+            onClick={handleExitApp}
+            className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0 md:hidden cursor-pointer"
+          >
+            <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            Salir
+          </button>
+        </div>
 
         {/* Navegación móvil compacta / contexto escritorio */}
-        <nav aria-label="Vistas principales" className="flex items-center gap-1 md:gap-6">
-          <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 md:hidden">
+        <nav aria-label="Vistas principales" className="flex items-center px-3 pb-1.5 md:gap-6 md:px-0 md:pb-0">
+          <div className="flex w-full gap-1 rounded-lg bg-slate-100 p-0.5 md:hidden">
             <button
               type="button"
               onClick={() => setMobileView('mapa')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 mobileView === 'mapa' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
               }`}
             >
-              <MapIcon className="h-3.5 w-3.5" aria-hidden="true" />
+              <MapIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               Mapa
             </button>
             <button
               type="button"
               onClick={() => setMobileView('lista')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex min-h-[34px] flex-[1.7] items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 mobileView === 'lista' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
               }`}
             >
-              <List className="h-3.5 w-3.5" aria-hidden="true" />
-              Lista ({filteredReports.length})
+              <List className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              Reporte de baches ({filteredReports.length})
             </button>
           </div>
 
@@ -592,15 +621,22 @@ export default function App() {
           </div>
         </nav>
 
-        <div className="flex items-center shrink-0">
+        <div className="hidden items-center gap-2.5 shrink-0 md:flex">
           <button
             type="button"
             onClick={handleOpenReportForm}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#0B4F6C] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#083A50] whitespace-nowrap shrink-0 cursor-pointer md:px-4 md:text-sm"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#0B4F6C] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#083A50] whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
-            <span className="hidden sm:inline">Reportar Bache</span>
-            <span className="sm:hidden">Reportar</span>
+            Reportar Bache
+          </button>
+          <button
+            type="button"
+            onClick={handleExitApp}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <LogOut className="h-4 w-4" aria-hidden="true" />
+            Salir
           </button>
         </div>
       </header>
@@ -635,8 +671,6 @@ export default function App() {
             onToggleRepaired={handleToggleRepaired}
             onOpenReportForm={handleOpenReportForm}
             onOpenPhoto={(src, alt) => setLightboxPhoto({ src, alt })}
-            onResetExamples={handleResetExamples}
-            onClearAll={handleClearAll}
           />
         </div>
 
@@ -663,14 +697,13 @@ export default function App() {
           />
 
           {/* Tarjeta flotante de detalle cuando se elige un pin */}
-          {selectedReport && !isDrawerOpen && !isMapPickOverlay && (
+          {selectedReport && !isDrawerOpen && !isMapPickOverlay && !lastSubmittedReport && (
             <ReportDetailCard
               report={selectedReport}
               isConfirmedByMe={confirmedIds.includes(selectedReport.id)}
               onClose={() => setSelectedReportId(null)}
               onConfirm={handleConfirmReport}
               onToggleRepaired={handleToggleRepaired}
-              onDelete={handleDeleteReport}
               onOpenPhoto={(src, alt) => setLightboxPhoto({ src, alt })}
             />
           )}
@@ -693,6 +726,89 @@ export default function App() {
           onSubmitReport={handleSubmitReport}
         />
       </main>
+
+      {/* Confirmación clara después de guardar un reporte */}
+      {lastSubmittedReport && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Reporte guardado"
+          className="fixed inset-0 z-[1150] flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-700">
+              <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
+            </div>
+            <h2 className="font-display text-lg font-bold text-slate-900">Reporte guardado</h2>
+            <p className="mt-1.5 text-sm font-medium text-slate-800">{lastSubmittedReport.calle}</p>
+            <p className="mt-0.5 text-xs text-slate-500">
+              {lastSubmittedReport.colonia} ·{' '}
+              <span className={`inline-flex items-center gap-1 font-semibold ${STATE_META[lastSubmittedReport.severity].textColor}`}>
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: STATE_META[lastSubmittedReport.severity].pinColor }}
+                  aria-hidden="true"
+                />
+                {STATE_META[lastSubmittedReport.severity].label}
+              </span>
+            </p>
+            <p className="mt-3 text-xs leading-relaxed text-slate-500">
+              Para confirmar un bache o marcarlo como reparado, toca su pin en el mapa o abre <strong className="font-semibold text-slate-700">Reporte de baches</strong>.
+            </p>
+
+            <div className="mt-5 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={handleOpenReportForm}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#0B4F6C] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#083A50] cursor-pointer"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Reportar otro bache
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const reportId = lastSubmittedReport.id;
+                  setLastSubmittedReport(null);
+                  setSelectedReportId(reportId);
+                }}
+                className="inline-flex min-h-[42px] w-full items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 cursor-pointer"
+              >
+                Ver este reporte
+              </button>
+              <button
+                type="button"
+                onClick={() => setLastSubmittedReport(null)}
+                className="inline-flex min-h-[40px] w-full items-center justify-center rounded-lg px-4 py-1.5 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+              >
+                Ver mapa
+              </button>
+              <button
+                type="button"
+                onClick={handleExitApp}
+                className="mt-0.5 inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                Salir de la aplicación
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Barra inferior centrada en móvil/iPhone para que el botón Reportar siempre sea claro y accesible */}
+      {!isDrawerOpen && !selectedReport && !lastSubmittedReport && (
+        <div className="relative z-[900] flex shrink-0 items-center justify-center border-t border-slate-200 bg-white px-4 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:hidden">
+          <button
+            type="button"
+            onClick={handleOpenReportForm}
+            className="inline-flex min-h-[42px] w-full max-w-[320px] items-center justify-center gap-2 rounded-lg bg-[#0B4F6C] px-6 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#083A50] active:bg-[#062C3D] whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="h-4.5 w-4.5 shrink-0" aria-hidden="true" />
+            Reportar Bache
+          </button>
+        </div>
+      )}
 
       {/* Visor de fotografía en pantalla completa */}
       {lightboxPhoto && (

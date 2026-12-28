@@ -15,7 +15,6 @@ export interface BacheReport {
   confirmations: number;
   createdAt: string;
   repairedAt: string | null;
-  isExample?: boolean;
 }
 
 export const ENSENADA_CENTER: [number, number] = [31.8667, -116.5964];

@@ -1,91 +1,31 @@
 import type { BacheReport } from '../types/bache';
 
 const REPORTS_STORAGE_KEY = 'bacheo_ensenada_reports_v1';
-const INIT_FLAG_KEY = 'bacheo_ensenada_initialized_v1';
 const CONFIRMED_IDS_KEY = 'bacheo_ensenada_confirmed_ids_v1';
 
-export function buildExampleReports(): BacheReport[] {
-  const now = Date.now();
-  const hour = 3600 * 1000;
-  const day = 24 * hour;
-
-  return [
-    {
-      id: 'ej-reforma-diamante',
-      lat: 31.8492,
-      lng: -116.5914,
-      calle: 'Av. Reforma esq. Av. Diamante',
-      colonia: 'Valle Dorado',
-      severity: 'peligroso',
-      status: 'abierto',
-      comment: 'Bache ancho en el carril derecho rumbo al sur; difícil de esquivar en horas pico.',
-      photoDataUrl: null,
-      confirmations: 14,
-      createdAt: new Date(now - 2 * day).toISOString(),
-      repairedAt: null,
-      isExample: true,
-    },
-    {
-      id: 'ej-juarez-miramar',
-      lat: 31.8669,
-      lng: -116.6203,
-      calle: 'Av. Benito Juárez y calle Miramar',
-      colonia: 'Zona Centro',
-      severity: 'moderado',
-      status: 'abierto',
-      comment: 'Hundimiento pronunciado frente al crucero peatonal.',
-      photoDataUrl: null,
-      confirmations: 7,
-      createdAt: new Date(now - 18 * hour).toISOString(),
-      repairedAt: null,
-      isExample: true,
-    },
-    {
-      id: 'ej-sauzal-lopez',
-      lat: 31.8937,
-      lng: -116.6881,
-      calle: 'Carretera Transpeninsular, acceso El Sauzal',
-      colonia: 'El Sauzal',
-      severity: 'leve',
-      status: 'abierto',
-      comment: 'Fisuras en el pavimento cerca del acotamiento.',
-      photoDataUrl: null,
-      confirmations: 3,
-      createdAt: new Date(now - 6 * hour).toISOString(),
-      repairedAt: null,
-      isExample: true,
-    },
-    {
-      id: 'ej-playa-hermosa',
-      lat: 31.8359,
-      lng: -116.6018,
-      calle: 'Blvd. Costero Lázaro Cárdenas',
-      colonia: 'Playa Hermosa',
-      severity: 'moderado',
-      status: 'reparado',
-      comment: 'Bacheado reciente en ambos carriles junto al acceso a la playa.',
-      photoDataUrl: null,
-      confirmations: 9,
-      createdAt: new Date(now - 5 * day).toISOString(),
-      repairedAt: new Date(now - 12 * hour).toISOString(),
-      isExample: true,
-    },
-  ];
-}
+const LEGACY_EXAMPLE_IDS = new Set([
+  'ej-reforma-diamante',
+  'ej-juarez-miramar',
+  'ej-sauzal-lopez',
+  'ej-playa-hermosa',
+]);
 
 export function loadReports(): BacheReport[] {
   try {
-    const initialized = localStorage.getItem(INIT_FLAG_KEY);
-    if (!initialized) {
-      const examples = buildExampleReports();
-      localStorage.setItem(REPORTS_STORAGE_KEY, JSON.stringify(examples));
-      localStorage.setItem(INIT_FLAG_KEY, 'true');
-      return examples;
-    }
     const raw = localStorage.getItem(REPORTS_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as BacheReport[]) : [];
+    if (!Array.isArray(parsed)) return [];
+
+    const cleaned = (parsed as Array<BacheReport & { isExample?: boolean }>)
+      .filter((item) => !item.isExample && !LEGACY_EXAMPLE_IDS.has(item.id))
+      .map(({ isExample: _removed, ...rest }) => rest);
+
+    if (cleaned.length !== parsed.length) {
+      localStorage.setItem(REPORTS_STORAGE_KEY, JSON.stringify(cleaned));
+    }
+
+    return cleaned;
   } catch {
     return [];
   }
@@ -94,7 +34,6 @@ export function loadReports(): BacheReport[] {
 export function saveReports(reports: BacheReport[]): boolean {
   try {
     localStorage.setItem(REPORTS_STORAGE_KEY, JSON.stringify(reports));
-    localStorage.setItem(INIT_FLAG_KEY, 'true');
     return true;
   } catch {
     return false;
