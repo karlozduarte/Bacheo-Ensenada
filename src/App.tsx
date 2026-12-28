@@ -20,6 +20,9 @@ import { EnsenadaMap } from './components/EnsenadaMap';
 import { ReportSidebar } from './components/ReportSidebar';
 import { ReportDrawer } from './components/ReportDrawer';
 import { ReportDetailCard } from './components/ReportDetailCard';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { InfoButton } from './components/InfoButton';
 
 interface ToastMessage {
   id: number;
@@ -93,6 +96,43 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const [lastSubmittedReport, setLastSubmittedReport] = useState<BacheReport | null>(null);
   const [isExited, setIsExited] = useState(false);
+  const leftWhileExitedRef = useRef(false);
+
+  useEffect(() => {
+    if (!isExited) {
+      leftWhileExitedRef.current = false;
+      return;
+    }
+
+    const markLeft = () => {
+      leftWhileExitedRef.current = true;
+    };
+
+    const restoreIfReturned = () => {
+      if (leftWhileExitedRef.current && document.visibilityState === 'visible') {
+        leftWhileExitedRef.current = false;
+        setIsExited(false);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        markLeft();
+      } else {
+        restoreIfReturned();
+      }
+    };
+
+    window.addEventListener('pagehide', markLeft);
+    window.addEventListener('pageshow', restoreIfReturned);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener('pagehide', markLeft);
+      window.removeEventListener('pageshow', restoreIfReturned);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [isExited]);
 
   const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'neutral') => {
     if (toastTimerRef.current) {
@@ -518,7 +558,7 @@ export default function App() {
             Se detuvieron el mapa y la ubicación GPS. Tus reportes permanecen guardados en este navegador.
           </p>
           <p className="mt-2 text-xs leading-relaxed text-slate-500">
-            Ya puedes cerrar esta pestaña o ventana con tranquilidad.
+            Ya puedes regresar a tu pantalla de inicio o cerrar esta pestaña. Al volver a abrir la app, entrarás directo al mapa.
           </p>
           <button
             type="button"
@@ -536,28 +576,34 @@ export default function App() {
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-slate-50 text-slate-900">
       {/* Barra superior: dos filas compactas en móvil para mostrar etiquetas completas sin recorte en iPhone */}
       <header className="relative z-[1000] flex shrink-0 flex-col border-b border-slate-200 bg-white md:h-14 md:flex-row md:items-center md:justify-between md:gap-8 md:px-5">
-        <div className="flex h-10 items-center justify-between px-3.5 md:h-auto md:px-0">
-          <a
-            href="#top"
-            onClick={(e) => {
-              e.preventDefault();
-              flyToLocation(ENSENADA_CENTER[0], ENSENADA_CENTER[1], ENSENADA_DEFAULT_ZOOM);
-              setSelectedReportId(null);
-              setMobileView('mapa');
-            }}
-            className="font-display text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 md:text-lg"
-          >
-            Bacheo Ensenada
-          </a>
+        <div className="flex h-11 items-center justify-between gap-2 px-3 md:h-auto md:px-0">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <a
+              href="#top"
+              onClick={(e) => {
+                e.preventDefault();
+                flyToLocation(ENSENADA_CENTER[0], ENSENADA_CENTER[1], ENSENADA_DEFAULT_ZOOM);
+                setSelectedReportId(null);
+                setMobileView('mapa');
+              }}
+              className="truncate font-display text-[15px] font-bold tracking-tight text-slate-900 md:text-lg"
+            >
+              Bacheo Ensenada
+            </a>
+            <InfoButton />
+          </div>
 
-          <button
-            type="button"
-            onClick={handleExitApp}
-            className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0 md:hidden cursor-pointer"
-          >
-            <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            Salir
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5 md:hidden">
+            <PWAInstallButton compact />
+            <button
+              type="button"
+              onClick={handleExitApp}
+              className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              Salir
+            </button>
+          </div>
         </div>
 
         {/* Navegación móvil compacta / contexto escritorio */}
@@ -621,7 +667,8 @@ export default function App() {
           </div>
         </nav>
 
-        <div className="hidden items-center gap-2.5 shrink-0 md:flex">
+        <div className="hidden items-center gap-2 shrink-0 md:flex">
+          <PWAInstallButton />
           <button
             type="button"
             onClick={handleOpenReportForm}
@@ -835,6 +882,9 @@ export default function App() {
           />
         </div>
       )}
+
+      {/* Indicador de modo sin conexión */}
+      <OfflineIndicator />
 
       {/* Aviso breve (toast) */}
       {toast && (
